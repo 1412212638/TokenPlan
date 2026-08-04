@@ -1,694 +1,567 @@
 # TokenPlan 技术设计文档
 
-> 版本：V0.2  
-> 状态：开发前技术基线  
+> 版本：V0.5
+>
+> 状态：轻量纯前端技术基线
 > 关联需求：[README.md](./README.md)
 
 ## 1. 技术目标
 
-TokenPlan 以 OmniRouters 源码为基线进行产品化扩展，复用现有账号、钱包充值、支付、API Key、模型转发、倍率计费、日志、邮件和管理后台。
+TokenPlan 构建为可部署到 GitHub Pages 的纯静态 SPA。
 
-V1 技术目标：
+技术目标：
 
-1. 不引入第二套用户、余额、充值订单、支付或 API Key 服务。
-2. 用户自由输入美元充值金额，充值金额与用户可见到账余额一比一。
-3. 不使用订阅、固定套餐、周期额度或余额有效期。
-4. 模型价格和分组倍率由服务端配置，前端展示用户实际价格。
-5. API Key 和模型调用继续走原有鉴权、转发与扣费链路。
-6. 余额永久有效，V1 不实现退款。
-7. 新增代码集中、可测试、可回退，不破坏现有控制台。
-8. 保持 SQLite、MySQL 和 PostgreSQL 兼容。
+1. 不运行 TokenPlan 服务端代码。
+2. 不创建 TokenPlan 数据库。
+3. 不修改或复制 OmniRouters 后端。
+4. 浏览器直接调用 OmniRouters 公开 API。
+5. 在 TokenPlan 内完成注册、登录、充值和创建 API Key。
+6. 保持依赖少、构建快、产物小。
+7. 使用自定义域名 `tokenplan.omnirouters.com`。
+8. 通过 GitHub Actions 自动发布 GitHub Pages。
 
-## 2. 工作区基线
-
-目标工作区：
-
-    C:\Users\Administrator\Desktop\TokenPlan
-
-当前目录只有需求和技术文档，尚未导入 Git 仓库。进入开发阶段时应：
-
-1. 将 OmniRouters 完整源码和 Git 历史作为基线导入本工作区。
-2. 保留本目录中的 `README.md` 和 `TECHNICAL.md`。
-3. 检查 Git 状态和现有未提交修改。
-4. 核验钱包、充值、倍率和模型价格的实际代码结构及接口。
-5. 需求与接口核验完成前，不实施数据库迁移或支付逻辑修改。
-
-不得通过全局替换删除或覆盖原工程许可证、来源说明、包路径及受保护的项目或作者归属信息。TokenPlan 是产品层名称，不表示重命名底层开源项目。
-
-## 3. 总体架构
+## 2. 系统架构
 
 ```mermaid
 flowchart LR
-    U["用户浏览器"] --> W["TokenPlan 品牌页面"]
-    W --> C["OmniRouters 现有控制台"]
-    W --> A["现有 Gin API"]
-    C --> A
-    A --> AUTH["用户与会话"]
-    A --> WALLET["钱包与充值订单"]
-    A --> PAY["易支付"]
-    A --> PRICE["模型价格与分组倍率"]
-    A --> KEY["API Key"]
-    KEY --> RELAY["模型转发、计量与扣费"]
-    AUTH --> DB["现有数据库"]
-    WALLET --> DB
-    PAY --> DB
-    PRICE --> DB
-    RELAY --> DB
-    A --> R["Redis/缓存"]
+    B["浏览器"] --> P["GitHub Pages"]
+    P --> SPA["TokenPlan 静态 SPA"]
+    SPA --> API["https://omnirouters.com API"]
+    API --> AUTH["认证与会话"]
+    API --> WALLET["余额与充值"]
+    API --> TOKEN["API Key"]
+    API --> MODEL["模型价格"]
 ```
 
-架构结论：
+TokenPlan 代码只包含：
 
-- TokenPlan 页面与现有控制台共用前端工程。
-- TokenPlan 页面与现有业务共用 Gin API。
-- 钱包余额、充值订单、用户分组、模型配置、Key 和日志是唯一事实来源。
-- 不新增 TokenPlan 专属支付回调服务。
-- 不增加跨系统用户映射、Token 映射或双份余额账本。
-- 订阅模块不再是 TokenPlan V1 的核心依赖。
+- HTML。
+- CSS。
+- 浏览器 JavaScript。
+- 静态资源。
+- GitHub Pages 发布工作流。
 
-## 4. 技术栈
+OmniRouters 继续负责：
 
-沿用基线项目：
+- 用户和会话。
+- 余额账本。
+- 充值订单和支付。
+- API Key。
+- 模型配置和倍率。
+- 模型转发和扣费。
+- 调用日志继续由 OmniRouters 保存，V1 不单独展示。
+- 权限和安全审计。
 
-| 层级 | 技术 |
+## 3. 技术选型
+
+| 项目 | 选择 |
 | --- | --- |
-| 后端 | Go、Gin、GORM |
-| 前端 | React 19、TypeScript、Rsbuild |
-| UI | Base UI、Tailwind CSS、现有组件体系 |
-| 路由 | 现有前端文件路由体系 |
-| 状态与请求 | 现有 hooks、API client 和查询缓存 |
-| 数据库 | SQLite、MySQL、PostgreSQL |
-| 缓存 | Redis + 现有内存缓存 |
-| 国际化 | i18next，复用 `web/default/src/i18n/` |
-| 包管理 | Bun |
-
-不得为了 TokenPlan 另外引入前端框架、ORM、鉴权库、钱包账本或支付 SDK。
-
-## 5. 代码复用地图
-
-以下路径来自现有设计资料，导入源码后必须逐项核验。
-
-### 5.1 认证与用户
-
-后端候选入口：
-
-- `router/api-router.go`
-- `controller/user.go`
-- `controller/oauth.go`
-- `controller/passkey.go`
-- `middleware/auth.go`
-
-前端候选入口：
-
-- `web/default/src/features/auth/`
-- `web/default/src/features/profile/`
-- 现有认证路由与布局
-
-TokenPlan 只调整品牌入口、登录回跳和必要文案，不复制认证逻辑。
-
-### 5.2 钱包、充值与支付
-
-后端候选入口：
-
-- `controller/topup.go`
-- `controller/payment_webhook_availability.go`
-- `setting/operation_setting/payment_setting_old.go`
-- `model/option.go`
-- 现有充值订单、钱包余额和易支付回调实现
-
-前端候选入口：
-
-- `web/default/src/features/wallet/`
-- `web/default/src/features/system-settings/integrations/payment-settings-section.tsx`
-- `web/default/src/features/system-settings/billing/`
-
-导入源码后重点确认：
-
-- 创建自由金额充值订单的用户接口。
-- 充值金额的内部单位与精度。
-- 美元显示金额和内部 quota/额度的换算函数。
-- 支付成功后的幂等入账逻辑。
-- 充值记录和当前余额查询接口。
-- 易支付 notify/return 路由。
-
-不得复用订阅购买接口来模拟钱包充值。
-
-### 5.3 模型、分组与计费
-
-需要核验的现有能力：
-
-- 模型基础价格或模型倍率配置。
-- 用户分组和分组倍率配置。
-- API 请求进入计费链路时的分组解析。
-- 输入、输出、缓存、图片等不同用量项的计价方式。
-- 费用精度、饱和运算、非负约束和并发扣费。
-- 调用日志中的用量、倍率和最终费用字段。
-
-目标规则：
-
-- 正常参考分组倍率为 `1`。
-- TokenPlan 分组目标倍率为 `0.01`，最终值读取服务端配置。
-- 新用户进入 TokenPlan 分组的方式需在源码导入后确认。
-- 前端不硬编码倍率，不自行覆盖用户分组。
-
-### 5.4 API Key
-
-后端候选入口：
-
-- `controller/token.go`
-- `model/token.go`
-- `middleware/auth.go`
-
-前端候选入口：
-
-- `web/default/src/features/keys/`
-
-TokenPlan V1 复用现有 Key 页面、接口、掩码、权限、模型限制、IP 限制和状态管理，不增加 Key 明文存储。
-
-### 5.5 SMTP 与邮件
-
-后端候选入口：
-
-- `controller/email_settings.go`
-- `model/option.go`
-- 现有邮件发送与验证码逻辑
-
-前端候选入口：
-
-- `web/default/src/features/email-settings/`
-- `web/default/src/features/system-settings/integrations/email-settings-section.tsx`
-
-现有配置预期包括：
-
-- `SMTPServer`
-- `SMTPPort`
-- `SMTPAccount`
-- `SMTPFrom`
-- `SMTPToken`
-- `SMTPSSLEnabled`
-- `SMTPForceAuthLogin`
-
-## 6. 计费模型
-
-### 6.1 用户可见规则
-
-- 币种统一显示为 USD。
-- 用户充值 `$X`，成功后用户可见账户余额增加 `$X`。
-- 余额永久有效。
-- 不存在赠送余额、订阅额度或周期重置。
-- 模型调用从钱包余额按实际费用扣除。
-
-### 6.2 计费公式
-
-概念公式：
-
-    基础费用 =
-      输入 tokens × 模型输入单价
-      + 输出 tokens × 模型输出单价
-      + 其他已配置用量项费用
-
-    实际扣费 = 基础费用 × 当前用户分组倍率
-
-如果 OmniRouters 的真实实现还包含模型倍率、补全倍率、缓存倍率或其他系数，必须：
-
-1. 以源码中的正式公式为准。
-2. 在技术实现中复用同一后端计算链路。
-3. 将用户需要理解的最终实际单价从服务端返回。
-4. 不在 React 组件中复制后端计费算法。
-
-示例：
-
-    正常分组基础费用：$1.00
-    TokenPlan 分组倍率：0.01
-    实际扣费：$0.01
-
-### 6.3 金额与内部额度单位
-
-OmniRouters 可能使用整数 quota 或其他内部单位保存余额。导入源码后必须确认：
-
-- 美元与内部单位的统一换算常量。
-- 写入和读取时的舍入方向。
-- 支付订单允许的最大小数位。
-- 数据库字段范围和溢出保护。
-- 日志展示精度。
-
-前端只提交用户输入的美元金额和支付方式。服务端负责金额规范化、订单金额确认、内部单位换算和最终入账。
-
-### 6.4 精度与显示
-
-- 充值输入精度以支付渠道和服务端能力为准。
-- 支付金额与到账余额使用相同的规范化美元数值。
-- 账户摘要至少显示两位小数。
-- 单次模型费用可能很小，费用明细应支持四至六位或更多必要精度。
-- UI 舍入不得改变账本真实值。
-- 不使用 JavaScript 浮点数直接计算正式订单金额。
-
-### 6.5 余额不足
-
-余额预检查、并发请求、流式调用中止和最终结算均沿用 OmniRouters 现有实现。导入源码后需确认：
-
-- 请求开始前的余额校验。
-- 并发请求的扣费安全。
-- 流式输出超出余额时的处理。
-- 负余额防护和异常审计。
-
-## 7. 前端技术设计
-
-### 7.1 新功能边界
-
-建议新增：
-
-    web/default/src/features/token-plan/
-    ├─ api.ts
-    ├─ types.ts
-    ├─ hooks/
-    ├─ components/
-    │  ├─ hero-section.tsx
-    │  ├─ topup-amount-form.tsx
-    │  ├─ wallet-summary.tsx
-    │  ├─ billing-rate-badge.tsx
-    │  ├─ model-pricing-table.tsx
-    │  ├─ pricing-explanation.tsx
-    │  └─ coding-client-guide.tsx
-    └─ lib/
-
-具体路由位置在导入基线后根据现有结构确认。不要手工编辑自动生成的 `routeTree.gen.ts`。
-
-### 7.2 页面路由
-
-建议公开路由：
-
-| 页面 | 建议路径 |
-| --- | --- |
-| 品牌首页 | `/` 或现有首页路由 |
-| 模型价格 | `/models` 或基线已有模型路由 |
-| 充值余额 | `/topup` 或基线已有钱包充值路由 |
-| 快速接入 | `/docs/quickstart` |
-| 控制台 | 复用现有控制台路由 |
-
-最终路径以源码基线的路由约定为准。
-
-### 7.3 数据来源
-
-前端需要从服务端获取：
-
-- 当前用户和登录状态。
-- 当前钱包余额。
-- 充值配置和可用支付方式。
-- 充值记录与订单状态。
-- 当前用户分组。
-- 当前分组倍率。
-- 模型列表和用户实际价格。
-- 调用日志和最终费用。
-
-不允许在前端硬编码正式倍率、模型单价、余额或支付订单金额。
-
-### 7.4 充值表单
-
-充值表单规则：
-
-1. 用户自由输入美元金额。
-2. 快捷金额只修改输入值，不构成限制。
-3. 前端只做格式和大于零等基础校验。
-4. 页面同时显示支付金额和相同的预计到账余额。
-5. 创建订单时由服务端再次规范化和校验金额。
-6. 收银台返回后重新查询订单及余额。
-7. 浏览器 return 不作为入账成功的唯一依据。
-
-实际到账状态必须来自服务端，不允许仅凭前端跳转显示成功。
-
-### 7.5 模型价格表
-
-模型价格页默认展示用户实际承担的：
-
-- 输入价格。
-- 输出价格。
-- 缓存或其他用量项价格（如果适用）。
-- 可用状态。
-
-可展开显示：
-
-- 模型基础价格。
-- 当前分组倍率。
-- 最终价格计算说明。
-
-如现有模型接口只返回基础倍率而不返回最终价格，应优先在服务端增加通用的用户价格 DTO，避免多个前端重复计费算法。
-
-### 7.6 登录回跳
-
-未登录用户发起充值时：
-
-1. 保存经过校验的站内目标路径。
-2. 跳转现有登录页。
-3. 登录成功后返回充值页。
-4. 重新获取充值配置、用户分组和余额。
-
-回跳参数只能接受站内相对路径，避免开放重定向。
-
-### 7.7 国际化与可访问性
-
-- 新增用户可见文本使用 `t()`。
-- 英文作为基础 key，并同步现有语言文件。
-- 修改后执行 `bun run i18n:sync`。
-- 金额输入框使用可读标签、错误提示和正确的 input mode。
-- 价格表、按钮、弹窗和客户端标签支持键盘操作。
-- 颜色不能作为倍率、状态和错误的唯一表达方式。
-- 移动端至少覆盖 360px 宽度。
-
-## 8. 后端接口复用
-
-### 8.1 认证接口
-
-根据现有资料，预计复用：
-
-| 功能 | 接口 |
-| --- | --- |
-| 注册 | `POST /api/user/register` |
-| 登录 | `POST /api/user/login` |
-| 两步登录 | `POST /api/user/login/2fa` |
-| 退出 | `GET /api/user/logout` |
-| 当前用户 | `GET /api/user/self` |
-
-浏览器继续使用现有 Session。TokenPlan 不自行实现 JWT 或本地存储令牌。
-
-### 8.2 钱包与充值接口
-
-当前文档不臆造具体路由。导入 OmniRouters 源码后，必须确认并记录：
-
-| 功能 | 核验内容 |
-| --- | --- |
-| 当前余额 | 用户钱包余额查询接口及显示单位 |
-| 创建充值 | 自由金额、USD、支付方式和订单返回值 |
-| 充值配置 | 最小单位、可用渠道和服务端限制 |
-| 充值记录 | 订单号、金额、状态和时间 |
-| 支付通知 | 易支付 notify 路由 |
-| 支付返回 | 易支付 return 路由 |
-
-如现有充值接口已满足需求，直接复用；如缺少通用返回字段，只在原钱包/充值模块补充。
-
-### 8.3 模型与价格接口
-
-导入源码后确认：
-
-- 公共模型列表接口。
-- 登录用户可用模型接口。
-- 模型基础输入/输出价格字段。
-- 用户分组和分组倍率字段。
-- 是否已返回当前用户的最终实际价格。
-- 调用日志中的用量和费用字段。
-
-如果公开模型价格不需要登录，服务端必须只返回可公开字段，不泄露上游密钥、渠道成本或内部路由策略。
-
-### 8.4 API Key 接口
-
-根据现有资料，预计复用：
-
-| 功能 | 接口 |
-| --- | --- |
-| 列表 | `GET /api/token/` |
-| 详情 | `GET /api/token/:id` |
-| 创建 | `POST /api/token/` |
-| 更新 | `PUT /api/token/` |
-| 更新状态 | `PUT /api/token/?status_only=true` |
-| 查看完整 Key | `POST /api/token/:id/key` |
-| 删除 | `DELETE /api/token/:id` |
-| Key 用量 | `GET /api/usage/token/` |
-
-V1 不增加 `/api/tokenplan/*` 形式的代理接口。
-
-### 8.5 邮件设置接口
-
-管理员预计复用：
-
-- `GET /api/email_settings/options`
-- `PUT /api/email_settings/option`
-- `POST /api/email_settings/marketing_email/send`
-
-SMTP 密码等敏感选项不得通过普通查询接口回显。
-
-## 9. 用户分组设计
-
-### 9.1 TokenPlan 分组
-
-TokenPlan 用户通过现有分组系统获得目标倍率。
-
-开发前必须确认：
-
-- TokenPlan 分组的稳定内部标识。
-- 目标倍率是否固定为 `0.01`。
-- 新注册用户如何自动进入该分组。
-- 管理员手工修改分组后的行为。
-- 用户是否可以自行选择或切换分组。
-- API Key 指定分组与用户默认分组之间的优先级。
-- 请求绕过前端时是否仍执行服务端分组权限检查。
-
-### 9.2 权限边界
-
-- 分组倍率由服务端决定。
-- 普通用户不得提交任意倍率。
-- 普通用户不得通过修改 API Key 请求越权进入其他分组。
-- 管理员修改倍率需要沿用现有权限和审计日志。
-- 历史调用记录应保留调用发生时使用的倍率或最终费用。
-
-### 9.3 缓存一致性
-
-如果分组或模型价格存在缓存，修改配置后需确认：
-
-- 缓存失效机制。
-- 多实例之间的配置同步。
-- 正在进行的请求采用旧价格还是新价格。
-- 日志能否追溯实际使用的价格版本或最终金额。
-
-## 10. 易支付技术流程
-
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant F as TokenPlan 前端
-    participant B as OmniRouters 后端
-    participant E as 易支付
-    U->>F: 输入任意美元充值金额
-    F->>B: 创建钱包充值订单
-    B->>B: 规范化金额并生成订单
-    B->>E: 生成签名支付请求
-    E-->>U: 收银台
-    E->>B: 异步支付通知
-    B->>B: 验签并幂等确认订单
-    B->>B: 按实付金额增加钱包余额
-    E-->>U: 浏览器返回
-    U->>F: 重新查询订单和余额
+| 构建工具 | Vite |
+| UI | Preact |
+| 语言 | TypeScript |
+| 样式 | 手写 CSS |
+| 部署 | GitHub Pages |
+| 自动发布 | GitHub Actions |
+| 路由 | 不引入路由库 |
+| 状态管理 | Preact Hooks |
+| API 请求 | 原生 fetch |
+| 表单 | 原生表单能力 |
+| 测试 | Vitest + 必要的浏览器验证 |
+
+不引入：
+
+- Next.js。
+- Node 服务端。
+- React Router。
+- Redux。
+- Tailwind CSS。
+- UI 组件库。
+- 图表库。
+- 图标库。
+- 服务端渲染。
+- Serverless Function。
+
+## 4. 目录结构
+
+目标结构：
+
+```text
+TokenPlan/
+├─ .github/
+│  └─ workflows/
+│     └─ pages.yml
+├─ public/
+│  ├─ CNAME
+│  ├─ favicon.svg
+│  └─ robots.txt
+├─ src/
+│  ├─ api/
+│  │  ├─ client.ts
+│  │  ├─ auth.ts
+│  │  ├─ wallet.ts
+│  │  ├─ keys.ts
+│  │  ├─ models.ts
+│  ├─ components/
+│  │  ├─ auth-dialog.tsx
+│  │  ├─ topup-panel.tsx
+│  │  ├─ key-panel.tsx
+│  │  ├─ model-pricing.tsx
+│  ├─ app.tsx
+│  ├─ config.ts
+│  ├─ main.tsx
+│  ├─ styles.css
+│  └─ types.ts
+├─ index.html
+├─ package.json
+├─ tsconfig.json
+├─ vite.config.ts
+├─ README.md
+└─ TECHNICAL.md
 ```
 
-### 10.1 配置要求
+如果开发后发现文件拆分没有带来收益，可以继续合并。目录结构不是扩展目标。
 
-- `PayAddress` 不带多余尾斜杠。
-- `EpayId` 与商户平台一致。
-- `EpayKey` 只保存在受控配置中，不提交 Git。
-- `PayMethods` 只开放商户实际支持的渠道。
-- 生产环境使用 HTTPS，并保证通知地址公网可访问。
-- 美元订单和收银台实际结算币种的关系必须明确。
+## 5. 页面与状态
 
-### 10.2 入账规则
+### 5.1 页面与路由原则
 
-- 订单金额由服务端生成和保存。
-- 支付回调中的商户、订单号、金额、状态和签名必须全部校验。
-- 正确订单只能入账一次。
-- 重复通知不得重复增加余额。
-- 浏览器 return 不能替代异步 notify。
-- 用户可见充值金额和到账美元余额一比一。
-- 如内部使用 quota 单位，由服务端按统一常量换算。
-- V1 不处理退款和退款后的余额冲正。
+使用浏览器 Hash 路由，不引入路由库，同时避免 GitHub Pages 刷新子路径时返回 404。
 
-### 10.3 失败处理
+页面状态分为：
 
-- 支付取消或失败不增加余额。
-- 回调金额不符时拒绝入账并记录安全日志。
-- 入账后前端查询短暂延迟时显示“支付处理中”，不能伪造成功。
-- 管理员应能按订单号追踪支付状态和入账结果。
+- 公开首页。
+- 独立注册 / 登录页。
+- 控制台概览。
+- 控制台充值。
+- 控制台 API Keys。
+- 控制台使用日志。
+- 控制台模型价格。
 
-## 11. SMTP 技术配置
+路由使用 `#/`、`#/auth`、`#/console/overview`、`#/console/topup`、`#/console/keys`、`#/console/usage` 和 `#/console/pricing`。未登录访问控制台路由时跳转到认证页；已登录访问认证页时进入概览。
 
-### 11.1 配置项
+控制台使用固定左侧导航和右侧内容区。概览根据余额和 Key 状态突出下一步并展示最近使用日志；充值页展示当前余额、充值操作和订单记录；API Keys 展示经济版、官方版令牌、OpenAI、Claude 与 Gemini 三种兼容 Base URL，以及常用端点列表；使用日志合并两个渠道的消费与错误记录，并提供时间、渠道、Key、模型筛选及动态统计；模型价格支持渠道切换和供应商分类。
 
-| 配置 | 说明 |
-| --- | --- |
-| `SMTPServer` | SMTP 主机 |
-| `SMTPPort` | SMTP 端口 |
-| `SMTPAccount` | 登录账号 |
-| `SMTPFrom` | 发件地址 |
-| `SMTPToken` | 密码或授权码 |
-| `SMTPSSLEnabled` | 是否使用 SSL/TLS |
-| `SMTPForceAuthLogin` | 是否强制 AUTH LOGIN |
-| `EmailLanguage` | 邮件语言 |
+### 5.2 初始加载
 
-### 11.2 验收顺序
+页面加载顺序：
 
-1. 保存 SMTP 配置。
-2. 发送测试邮件。
-3. 验证注册验证码。
-4. 验证密码重置邮件。
-5. 验证充值成功和低余额邮件模板（如现有系统支持）。
-6. 检查日志中不存在 SMTP 密码和完整验证码。
+1. 立即渲染静态首屏。
+2. 并行请求公共模型价格。
+3. 请求当前用户接口。
+4. 若存在登录态，并行请求当前用户、充值配置、充值记录、业务 Key、两个渠道的使用日志和模型价格。
+5. 单个接口失败不能阻塞整个页面。
 
-## 12. 数据事实来源与迁移规则
+模型 API 慢或不可用时，显示轻量错误状态和重试按钮，不隐藏首屏。
 
-### 12.1 唯一事实来源
+### 5.3 客户端状态
 
-复用现有实体或等价模型：
+只使用少量 Hooks 管理：
 
-- `User`
-- 钱包余额字段或余额实体
-- 充值订单
-- `Token`
-- 模型配置
-- 分组配置
-- 调用日志和计费记录
+- 当前用户。
+- 当前标签。
+- 余额。
+- API Key 列表。
+- 充值记录。
+- 使用日志。
+- 模型价格。
+- 加载和错误状态。
+- 弹窗开关。
 
-TokenPlan V1 不新增用户映射表、余额账本、Key 映射表或订阅表。
+不引入全局状态库。刷新后的状态重新从 OmniRouters 获取，不把余额或权限存入 localStorage。
 
-### 12.2 迁移原则
+## 6. API 客户端
 
-V1 目标是零新表。只有现有模型无法表达已确认需求时才增加字段：
+### 6.1 基础配置
 
-- 先确认不能通过现有余额、分组、模型和配置项满足。
-- 使用 GORM 迁移。
-- 同时兼容 SQLite、MySQL 5.7.8+ 和 PostgreSQL 9.6+。
-- JSON 配置存为 `TEXT`，使用项目包装函数编解码。
-- 不使用仅单一数据库支持的 JSON 操作符或字段类型。
-- 为旧数据提供确定性默认值。
+生产 API：
 
-余额和计费字段继续遵守现有饱和换算、审计和非负约束。
+```text
+https://omnirouters.com
+```
 
-## 13. 安全设计
+开发环境通过 Vite 环境变量配置 API Base URL。该地址是公开配置，不是秘密。
 
-- 复用现有 Session、`UserAuth`、`AdminAuth` 和 `RootAuth`。
-- TokenPlan 前端不接触管理员令牌、易支付密钥、SMTP 密码或上游密钥。
-- 充值金额、币种、订单状态和入账金额由服务端校验。
-- 倍率、分组和最终扣费由服务端决定。
-- Key 列表只显示掩码，完整 Key 接口沿用现有限流与权限验证。
-- 登录回跳只允许站内路径。
-- 普通用户不能通过请求参数修改自己的计费倍率。
-- 新增写接口必须挂载适当鉴权、限流和审计。
-- 用户可见错误不得泄露渠道成本、密钥或内部路由。
-- 不将 `.env`、密钥、生产数据库或支付回调隐私数据提交 Git。
+所有请求由 `src/api/client.ts` 统一处理：
 
-## 14. 测试策略
+- API Base URL。
+- `credentials: include`。
+- JSON 解析。
+- HTTP 错误。
+- OmniRouters 业务错误。
+- 登录过期。
+- 请求取消。
+- 从 localStorage 读取登录响应返回的用户 ID，并为受保护请求附加 `New-Api-User`。
 
-### 14.1 后端
+示意：
 
-如有相关改动，测试至少覆盖：
+```ts
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
 
-- 任意合法正数金额可创建充值订单。
-- 非法格式、零、负数、NaN、无穷值和超出字段范围的金额被拒绝。
-- 前端提交金额与服务端订单金额不一致时以服务端为准。
-- 易支付签名、错误金额、错误商户和重复回调。
-- 充值订单幂等，充值 $10 只增加一次 $10 等值余额。
-- 美元和内部额度单位换算及舍入。
-- TokenPlan 用户分组和 `0.01` 倍率生效。
-- 直接调用 API 不能绕过分组权限。
-- 输入、输出和其他用量项的最终扣费正确。
-- 并发调用不会导致余额重复扣减或非预期负数。
-- SQLite、MySQL 和 PostgreSQL 兼容性风险。
+export async function api<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(API_BASE_URL + path, {
+    ...init,
+    credentials: 'include',
+    headers: {
+      Accept: 'application/json',
+      ...(localStorage.getItem('uid')
+        ? { 'New-Api-User': localStorage.getItem('uid')! }
+        : {}),
+      ...init.headers,
+    },
+  })
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`)
+  }
+
+  return response.json() as Promise<T>
+}
+```
+
+正式实现必须适配 OmniRouters 的真实响应包装，不假设所有接口直接返回业务对象。
+
+### 6.2 接口模块
+
+各模块只负责薄封装：
+
+- `auth.ts`：注册、登录、退出、当前用户。
+- `wallet.ts`：余额、充值、订单状态。
+- `keys.ts`：Key 列表和写操作。
+- `models.ts`：模型与实际价格。
+
+不在前端复制 OmniRouters 业务规则。
+
+### 6.3 已核验接口契约
+
+| 模块 | 方法 | 路径 | 说明 |
+| --- | --- | --- | --- |
+| 系统 | GET | `/api/status` | 公开配置、币种和 `quota_per_unit` |
+| 定价 | GET | `/api/pricing` | 模型、供应商、可用分组和 `group_ratio` |
+| 认证 | POST | `/api/user/register` | 注册成功后不会自动登录 |
+| 认证 | POST | `/api/user/login` | 返回用户 ID；可能要求 2FA |
+| 认证 | POST | `/api/user/login/2fa` | 完成两步登录 |
+| 认证 | GET | `/api/user/logout` | 清除 Session |
+| 用户 | GET | `/api/user/self` | 用户、分组、内部 quota 和统计 |
+| 充值 | GET | `/api/user/topup/info` | 渠道、最小值、快捷金额和折扣 |
+| 充值 | GET | `/api/user/topup/self` | 当前用户充值记录 |
+| 充值 | POST | `/api/user/amount` | 易支付金额试算 |
+| 充值 | POST | `/api/user/pay` | 易支付下单 |
+| 充值 | POST | `/api/user/stripe/amount` | Stripe 金额试算 |
+| 充值 | POST | `/api/user/stripe/pay` | Stripe 下单，支持成功/取消回跳参数 |
+| 日志 | GET | `/api/log/self?type=<2|5>&group=<group>` | 分别读取经济版、官方版最近 90 天的消费与错误日志；每个类型、分组最多读取 100 条，前端合并后统计与筛选 |
+| Key | GET | `/api/token/` | 分页列表；前端只保留两个业务分组的记录 |
+| Key | POST | `/api/token/` | 创建 |
+| Key | POST | `/api/token/:id/key` | 获取完整 Key |
+
+V1 核心操作由 GET 和 POST 组成，不存在“全部 GET”的实现前提。
+
+### 6.4 受保护请求鉴权
+
+`middleware/auth.go` 要求受保护请求同时具备：
+
+1. Session Cookie，或 `Authorization` access token。
+2. 与登录用户一致的 `New-Api-User` 请求头。
+
+TokenPlan V1 沿用当前前端的 Session 方案：登录请求使用 `credentials: 'include'`，成功后将响应中的 `data.id` 保存为 localStorage 的 `uid`，后续请求附加 `New-Api-User`。登出或确认 Session 失效时删除 `uid`。
+
+本地开发时，Vite 将同源 `/api` 请求代理到 `https://omnirouters.com`，用于避开生产服务尚未开放 localhost Origin 的 CORS 限制。生产构建不使用该代理，仍由浏览器直接请求 OmniRouters，因此正式域名的精确 CORS 白名单仍是上线前置条件。
+
+本地联调统一使用 `npm run preview`（Vite 开发模式并启用 `/api` 代理）。只有检查生产构建产物时使用 `npm run preview:dist`；后者从 localhost 直连 OmniRouters，需要额外允许对应本地 Origin，不能用于日常接口联调。
+
+不要把 `uid` 当作认证凭据；它只是服务端要求的用户 ID 一致性请求头。
+
+## 7. 认证与跨域
+
+### 7.1 Origin
+
+前端正式 Origin：
+
+```text
+https://tokenplan.omnirouters.com
+```
+
+API Origin：
+
+```text
+https://omnirouters.com
+```
+
+两者属于同一主域，但仍然是跨 Origin 请求。
+
+### 7.2 CORS
+
+OmniRouters 需要精确允许：
+
+```http
+Access-Control-Allow-Origin: https://tokenplan.omnirouters.com
+Access-Control-Allow-Credentials: true
+Access-Control-Allow-Headers: Content-Type, Authorization, New-Api-User
+```
+
+实际允许的方法和请求头以接口为准。不得使用带凭据请求配合通配符 Origin。
+
+如果使用自定义请求头，浏览器可能发送 OPTIONS 预检，OmniRouters 必须正确响应。
+
+2026-07-30 实测发现生产环境尚未满足该条件：普通 `GET /api/status` 响应没有 `Access-Control-Allow-Origin`；OPTIONS 预检同时返回 `Access-Control-Allow-Credentials: true` 与通配符 `Access-Control-Allow-Origin: *`，浏览器不会接受该组合。正式发布前必须在反向代理或 OmniRouters 全局 `/api` 路由上修正为上面的精确 Origin 响应头。
+
+### 7.3 Cookie
+
+前端请求统一携带：
+
+```ts
+credentials: 'include'
+```
+
+开发前验证：
+
+- 登录响应可以在浏览器保存 Cookie。
+- TokenPlan 发起的 API 请求会携带 Cookie。
+- Cookie 使用 HTTPS Secure 属性。
+- SameSite 策略允许同站点子域场景。
+- 登出后 Cookie 和前端状态同时失效。
+- 刷新页面后可通过当前用户接口恢复登录状态。
+
+当前服务端 Cookie 为 HttpOnly、30 天有效期、`SameSite=Strict`，Secure 属性由 `SESSION_COOKIE_SECURE` 控制。两个 HTTPS 子域属于同站点，但仍需 `credentials: 'include'` 才会在跨 Origin fetch 中发送 Cookie。生产环境还必须设置 `SESSION_COOKIE_SECURE=true`，并将 TokenPlan HTTPS 地址加入 `SESSION_COOKIE_TRUSTED_URL`。
+
+前端不读取 HttpOnly Cookie，也不保存密码。
+
+### 7.4 CSRF
+
+注册、充值、创建 Key、删除 Key 等写操作必须沿用 OmniRouters 的安全校验。
+
+如果接口使用 Cookie 会话，需要确认：
+
+- Origin 或 Referer 校验。
+- CSRF Token 机制。
+- 写操作不会被第三方页面静默触发。
+- GET 写操作有额外防护。
+
+TokenPlan 不通过关闭安全校验解决跨域问题。
+
+## 8. 业务模块
+
+### 8.1 模型价格
+
+- 页面首次加载时尝试请求，遇到 `401/403` 时等待登录后重试。
+- 只展示公开字段。
+- 以 API 返回的实际价格和倍率为准。
+- 使用渠道切换、动态供应商页签和动态列价格表展示经济版、官方版可用模型：按 OpenAI、Anthropic、Google、DeepSeek 和其他分类，输入、输出、缓存读取、缓存创建、1h 缓存创建、图片和音频价格各自独立成列，只生成接口数据实际存在的列；展示原价删除线、倍率计算后的实付价以及中文折扣。
+- 不向用户暴露渠道密钥、内部成本或路由策略。
+- 可使用短时间内存缓存。
+- 生产环境当前将价格模块配置为登录后可用；登录后同步实时模型价格和两个业务分组倍率。
+
+当前源码中的美元价格计算规则可直接复用：
+
+- Token 计费模型输入价（每 1M Token）：`model_ratio × 2 × group_ratio`。
+- 输出价（每 1M Token）：`输入价 × completion_ratio`。
+- 按次模型：`model_price × group_ratio`。
+- 具体分组倍率来自 `/api/pricing` 的 `group_ratio`；接口暂不可用时仅以 `0.15` 和 `0.8` 作为展示回退值。
+- 动态阶梯模型以 `billing_mode` 和 `billing_expr` 为准；前端解析价格系数并乘以所选渠道分组倍率后逐档展示。
+
+### 8.2 注册与登录
+
+- 使用原有 OmniRouters 账号体系。
+- 表单只在提交时将数据发送到 OmniRouters。
+- 密码不写入 URL、日志、localStorage 或错误上报。
+- 注册成功后继续执行登录，因为注册接口只创建账号，不建立 Session。
+- 登录成功后保存 `data.id`，再请求当前用户。
+- 登录失败显示通用错误，不泄露账号存在性之外的敏感信息。
+
+### 8.3 充值
+
+- 用户自由输入美元金额，不设置套餐或强制预设档位。
+- 当前请求字段 `amount` 是 `int64`；V1 已确认只接受整数美元。
+- 前端同时遵守 `/api/user/topup/info` 返回的渠道最小值；部分渠道还有服务端最大值。
+- 正式订单金额由 OmniRouters 决定。
+- TokenPlan 不保存支付配置。
+- 支付完成后轮询或手动刷新订单状态。
+- 只有 OmniRouters 返回成功后才更新余额显示。
+- V1 不处理退款。
+
+外部支付网关页面不属于 OmniRouters 跳转限制；具体打开方式以充值接口返回为准。
+
+V1 只接入易支付和 Stripe：
+
+- Stripe 请求原生接受 `success_url` 和 `cancel_url`，域名必须包含在 `TRUSTED_REDIRECT_DOMAINS` 中。
+- 易支付默认回到 OmniRouters 的日志页。
+- 易支付需要在上线前确认是否通过现有服务端地址或配置返回 TokenPlan；异步 notify 仍由 OmniRouters 处理。
+
+OmniRouters 当前已配置为支付 `$X`、余额增加 `$X`。上线验收仍使用小额真实订单确认易支付和 Stripe 均保持 1:1 入账。
+
+### 8.4 API Key
+
+- 创建请求根据用户选择提交 `group: "TokenPlan"`（经济版）或 `group: "TokenPlan-Official"`（官方版）。
+- 初始加载与创建后的列表只保留这两个业务分组，不展示用户其他分组的 Key。
+- 模型选择列表按所选分组请求 `/api/user/models?group=<group>`。
+- 默认创建永久有效且 `unlimited_quota=true` 的 Key，消费上限由账户余额控制。
+- 列表默认只展示掩码，需要时通过现有完整 Key 接口读取。
+- 创建成功后提醒用户立即复制。
+- 复制操作必须由用户主动点击。
+- 前端不持久化完整 Key。
+- 页面离开后清除内存中的完整 Key。
+
+## 9. 视觉与性能
+
+### 9.1 视觉
+
+- 使用纯白主背景、黑白灰文字和单一浅绿色强调色。
+- 首屏采用左右分栏：左侧以“主流模型，一个 Key 接入”作为主要价值表达，右侧展示真实 Base URL、Key 和端点配置。
+- 首屏下方使用轻量终端配置卡展示 Base URL 和 API Key 的接入关系，不使用产品截图或大型图片。
+- 首页不展示经济版与官方版的内部倍率；实时倍率仅用于控制台模型价格的折后价计算。
+- 落地页依次解释产品用途、接入方式、三项真实优势和四步使用流程；操作功能统一进入登录后控制台。
+- 控制台使用白色侧栏、浅灰页面背景和低密度卡片，保持与公开首页一致的极简视觉。
+- 控制台页头不显示重复的余额胶囊或全局刷新按钮；余额只在侧栏账户区、概览和充值页的必要位置出现。
+- 使用圆角胶囊按钮、轻边框和柔和卡片建立层级。
+- 不使用工业仪表、刻度尺、深色分屏、插画、视频或重型阴影。
+- 金额和倍率使用轻量等宽字体。
+- 中文正文使用系统可用字体，避免下载大型字库。
+
+### 9.2 性能预算
+
+目标：
+
+- JavaScript gzip 尽量控制在 40 KB 内。
+- CSS gzip 尽量控制在 15 KB 内。
+- 首屏不等待 API。
+- 不加载背景视频。
+- 不引入大图。
+- 图标优先使用内联 SVG。
+- 模型列表只请求一次。
+- 非必要模块可在登录后再加载。
+
+性能预算是指导目标，不以牺牲可用性和安全性为代价。
+
+## 10. GitHub Pages 部署
+
+### 10.1 自定义域名
+
+`public/CNAME`：
+
+```text
+tokenplan.omnirouters.com
+```
+
+DNS：
+
+```text
+Type: CNAME
+Name: tokenplan
+Target: 1412212638.github.io
+```
+
+GitHub Pages 启用自定义域名和 Enforce HTTPS。
+
+### 10.2 Vite
+
+使用自定义根域时，生产 `base` 为 `/`。
+
+如果先使用默认项目地址 `1412212638.github.io/TokenPlan/` 测试，则构建时需要对应的 `/TokenPlan/` base。正式域名启用后切换为 `/`。
+
+### 10.3 GitHub Actions
+
+工作流职责：
+
+1. Checkout。
+2. 安装 Node.js。
+3. 安装依赖。
+4. 运行类型检查和测试。
+5. 执行生产构建。
+6. 上传 `dist/`。
+7. 发布 GitHub Pages。
+
+工作流只使用公开 API Base URL，不保存用户凭据或 OmniRouters 管理密钥。
+
+## 11. 安全约束
+
+- GitHub Pages 仓库和构建产物均视为公开。
+- 不提交管理员 Token、支付密钥、SMTP 密码或上游 Key。
+- 不在前端环境变量中放秘密。
+- 不把密码和完整 API Key写入 URL。
+- 不把完整 API Key 持久化到浏览器存储。
+- 不信任客户端提交的余额、倍率、订单金额和权限。
+- 所有受保护操作由 OmniRouters 鉴权。
+- 页面使用安全的 DOM 渲染，避免直接插入未清洗 HTML。
+- 外部链接使用必要的 `rel` 属性。
+- 错误信息不包含响应中的敏感调试内容。
+
+## 12. 测试与验收
+
+### 12.1 本地检查
 
 建议命令：
 
-    go test ./controller ./model ./service
+```powershell
+npm run typecheck
+npm run test
+npm run build
+```
 
-具体范围根据实际改动收敛，不为了验证而本地构建 Docker 镜像。
+### 12.2 功能覆盖
 
-### 14.2 前端
+- 公共模型加载、空态和失败状态。
+- 注册成功和失败。
+- 登录、退出和刷新恢复。
+- 当前余额。
+- 整数美元自由金额充值。
+- 支付处理中、成功和失败。
+- API Key 创建、查看和复制。
+- 登录过期。
+- CORS 拒绝。
+- 网络中断。
+- 360px 移动端。
+- 键盘操作和焦点。
+- GitHub Pages 刷新首页。
+- 自定义域名 HTTPS。
 
-覆盖：
+### 12.3 发布验收
 
-- 充值输入、快捷金额和自由金额。
-- 金额空值、非法值和服务端错误。
-- 支付处理中、成功、失败和取消状态。
-- 余额重新查询和充值记录。
-- 模型价格加载、空态、错误态和不可用状态。
-- 基础价格、倍率与实际价格展示一致。
-- 登录回跳。
-- 桌面端、平板和 360px 移动端。
-- 键盘操作、焦点、颜色对比度和金额输入标签。
-- 中英文长文案布局。
+- GitHub Actions 构建成功。
+- GitHub Pages 发布成功。
+- CNAME 文件存在。
+- 正式域名解析正确。
+- HTTPS 证书有效。
+- OmniRouters CORS 精确允许正式 Origin。
+- 不含 Source Map 中的敏感信息。
+- 浏览器控制台无持续错误。
+- 未登录状态不能执行受保护操作。
 
-建议命令：
+## 13. 实施顺序
 
-    bun run lint
-    bun run i18n:sync
-    bun run build
+### 阶段 A：接口与生产配置核验
 
-## 15. 部署与配置
+- API Base URL、核心路径和 HTTP 方法已完成源码核验。
+- 获取生产环境核心响应样例。
+- 验证浏览器 CORS。
+- 验证登录 Cookie。
+- 验证充值回跳。
+- 验证 Key 的完整值展示规则。
 
-- 使用现有部署方式、数据库和缓存。
-- TokenPlan 品牌域名通过反向代理指向同一应用实例，或使用现有域名路径。
-- 域名方案确认后配置 Cookie、CORS、支付回调和 OAuth 回调。
-- 易支付 notify/return 必须与实际公网域名一致。
-- SMTP、支付、模型和分组配置通过管理后台写入。
-- TokenPlan 分组倍率配置不得只存在于前端或环境文案中。
-- 生产密钥不进入源码。
-- 推送后依赖现有 GitHub Actions 构建镜像；除非明确要求，不在本地构建 Docker 镜像。
+### 阶段 B：最小前端
 
-若品牌页和控制台跨域，开发前需评估 Session Cookie、SameSite、CSRF 和登录回跳。推荐同源部署。
+- 初始化 Vite、Preact 和 TypeScript。
+- 完成静态首屏和模型价格。
+- 完成登录与注册。
+- 完成余额、充值和 Key。
+- 完成错误状态。
 
-## 16. 实施阶段
+### 阶段 C：上线
 
-### 阶段 A：工作区准备
+- 添加 GitHub Actions。
+- 配置 GitHub Pages。
+- 添加 CNAME。
+- 配置 DNS。
+- 启用 HTTPS。
+- 执行生产验收。
 
-- 导入 OmniRouters 源码和 Git 历史。
-- 检查 Git 状态和现有未提交修改。
-- 核验 Go、Bun 和数据库条件。
-- 不安装不必要的大型工具链。
+## 14. 开发前待确认
 
-### 阶段 B：现有能力核验
+1. 易支付返回 TokenPlan 的具体配置方式。
+2. `TRUSTED_REDIRECT_DOMAINS` 是否允许 `tokenplan.omnirouters.com`（Stripe 场景）。
+3. `SESSION_COOKIE_SECURE=true` 且 `SESSION_COOKIE_TRUSTED_URL` 包含 `https://tokenplan.omnirouters.com`。
+4. 生产环境是否启用邮箱验证码、Turnstile 和 2FA。
+5. GitHub Pages、DNS、HTTPS、首期语言和品牌资产。
 
-- 定位钱包余额、充值订单和易支付流程。
-- 确认美元与内部额度单位换算。
-- 定位模型价格、分组倍率和最终扣费公式。
-- 确认新用户进入 TokenPlan 分组的方式。
-- 确认模型价格和调用日志接口。
-
-### 阶段 C：需求与页面冻结
-
-- 确认品牌、域名、倍率和价格展示口径。
-- 输出首页、模型价格页、充值页和移动端原型。
-- 确认哪些现有控制台页面只改入口，哪些需要视觉统一。
-
-### 阶段 D：前端实现
-
-- 新增 TokenPlan feature 和公开路由。
-- 接入钱包、模型价格、分组和日志 API。
-- 复用充值支付流程和认证回跳。
-- 完成 i18n、响应式和可访问性。
-
-### 阶段 E：必要后端扩展
-
-- 只补充现有系统缺失的通用字段或返回 DTO。
-- 补充金额精度、计费和支付回归测试。
-- 不复制现有支付、钱包、邮件或 Token 模块。
-
-### 阶段 F：联调与上线
-
-- 配置 TokenPlan 分组、模型价格、易支付和 SMTP。
-- 完成支付沙箱或小额真实联调。
-- 验证充值入账、倍率扣费、Key 调用和日志。
-- 完成安全、备份和上线验收。
-
-## 17. 开发前技术待定项
-
-1. TokenPlan 使用同域路径还是独立域名？
-2. 工作区如何承接 OmniRouters Git 历史？
-3. TokenPlan 分组倍率是否固定为 `0.01`？
-4. 所有模型是否使用同一分组倍率？
-5. 新用户如何自动进入 TokenPlan 分组？
-6. API Key 分组和用户默认分组如何确定优先级？
-7. 美元与内部额度单位的换算常量和精度是什么？
-8. 易支付接收美元还是转换为其他结算币种？
-9. 充值金额允许多少位小数？
-10. 模型价格接口能否直接返回用户实际价格？
-11. 调用日志能否展示倍率和最终费用？
-12. 流式调用余额不足时如何处理？
-13. 易支付测试商户和 SMTP 是否已具备？
-14. 首页替换现有首页还是新增品牌入口？
-
-这些问题确认并完成源码核验后，将文档拆分为具体开发任务和验收用例。
-
+分组内部名称已确定为 `TokenPlan`（经济版）和 `TokenPlan-Official`（官方版）。整数美元、易支付与 Stripe、充值 1:1 到账已经确认；支付返回配置完成后即可实现完整最小流程。
