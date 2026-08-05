@@ -21,11 +21,40 @@ export const CHANNELS = [
 
 export type Channel = (typeof CHANNELS)[number]
 export type ChannelGroup = Channel['group']
+export type TokenPlanKeyGroup = ChannelGroup | 'auto'
+
+export const SMART_ROUTE = {
+  id: 'smart',
+  group: 'auto',
+  name: '智能路由',
+  summary: '自定义分组优先级，失败时自动切换',
+} as const
 
 export const CHANNEL_GROUPS = CHANNELS.map((channel) => channel.group)
 
 export function isChannelGroup(group: string): group is ChannelGroup {
   return CHANNEL_GROUPS.some((channelGroup) => channelGroup === group)
+}
+
+export function isTokenPlanKeyGroup(group: string): group is TokenPlanKeyGroup {
+  return group === SMART_ROUTE.group || isChannelGroup(group)
+}
+
+export function isTokenPlanApiKey(key: {
+  group?: string | null
+  auto_groups?: readonly string[] | null
+}): boolean {
+  if (isChannelGroup(key.group || '')) return true
+  if (key.group !== SMART_ROUTE.group) return false
+
+  const groups = key.auto_groups || []
+  return groups.length === CHANNEL_GROUPS.length
+    && new Set(groups).size === CHANNEL_GROUPS.length
+    && groups.every(isChannelGroup)
+}
+
+export function getTokenPlanKeyRoute(group: string) {
+  return group === SMART_ROUTE.group ? SMART_ROUTE : getChannel(group)
 }
 
 export function getChannel(group: string): Channel {

@@ -2,7 +2,7 @@ import { Check } from 'lucide-preact'
 import type { WorkflowStep } from '../lib/workflow'
 
 const steps: Array<{ id: WorkflowStep; label: string; number: string }> = [
-  { id: 'auth', label: '注册 / 登录', number: '01' },
+  { id: 'auth', label: '登录 / 注册', number: '01' },
   { id: 'topup', label: '充值余额', number: '02' },
   { id: 'key', label: '创建 Key', number: '03' },
   { id: 'ready', label: '复制使用', number: '04' },
@@ -37,4 +37,3 @@ export function WorkflowRail({ current }: { current: WorkflowStep }) {
     </ol>
   )
 }
-

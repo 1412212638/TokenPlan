@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BadgeDollarSign,
   Check,
-  CircleUserRound,
   Code2,
   Copy,
   CreditCard,
@@ -29,13 +28,17 @@ import {
 } from './api'
 import { clearStoredUserId, getStoredUserId } from './api/client'
 import { AuthPanel } from './components/AuthPanel'
+import { BrandLogo } from './components/BrandLogo'
+import { FeaturesPage } from './components/FeaturesPage'
+import { GuidePage } from './components/GuidePage'
 import { KeyPanel } from './components/KeyPanel'
 import { PricingStrip } from './components/PricingStrip'
+import { PublicHeader } from './components/PublicHeader'
 import { TopupHistory } from './components/TopupHistory'
 import { TopupPanel } from './components/TopupPanel'
 import { UsageLogPanel } from './components/UsageLogPanel'
 import { formatUsd, getTokenPlanRatio, quotaToUsd } from './lib/format'
-import { CHANNELS, getChannelRatio, isChannelGroup } from './lib/channels'
+import { CHANNELS, getChannelRatio, isTokenPlanApiKey } from './lib/channels'
 import type {
   ApiKey,
   PricingData,
@@ -46,7 +49,7 @@ import type {
   User,
 } from './types'
 
-type AppRoute = 'home' | 'auth' | 'overview' | 'topup' | 'keys' | 'usage' | 'pricing'
+type AppRoute = 'home' | 'guides' | 'features' | 'auth' | 'overview' | 'topup' | 'keys' | 'usage' | 'pricing'
 
 interface Notice {
   message: string
@@ -55,6 +58,8 @@ interface Notice {
 
 const routeHashes: Record<AppRoute, string> = {
   home: '#/',
+  guides: '#/guides',
+  features: '#/features',
   auth: '#/auth',
   overview: '#/console/overview',
   topup: '#/console/topup',
@@ -111,7 +116,7 @@ export function App() {
       ])
       setUser(self)
       setRecords(history.items || [])
-      setKeys((keyPage.items || []).filter((key) => isChannelGroup(key.group)))
+      setKeys((keyPage.items || []).filter(isTokenPlanApiKey))
       setUsageLogs(logs.items || [])
       setTopupInfo(paymentInfo)
       if (accountPricing) setPricing(accountPricing)
@@ -298,6 +303,37 @@ export function App() {
     )
   }
 
+  if (route === 'guides') {
+    return (
+      <GuidePage
+        authenticated={Boolean(user)}
+        onHome={() => navigate('home')}
+        onConsole={() => navigate(user ? 'overview' : 'auth')}
+        onFeatures={() => navigate('features')}
+        onHomeSection={(id) => {
+          navigate('home')
+          window.setTimeout(() => document.getElementById(id)?.scrollIntoView(), 80)
+        }}
+        onNotice={showNotice}
+      />
+    )
+  }
+
+  if (route === 'features') {
+    return (
+      <FeaturesPage
+        authenticated={Boolean(user)}
+        onHome={() => navigate('home')}
+        onGuides={() => navigate('guides')}
+        onConsole={() => navigate(user ? 'overview' : 'auth')}
+        onWorkflow={() => {
+          navigate('home')
+          window.setTimeout(() => document.getElementById('how-it-works')?.scrollIntoView(), 80)
+        }}
+      />
+    )
+  }
+
   if (route === 'auth' || (!user && !accountLoading)) {
     return (
       <AuthPage
@@ -360,23 +396,14 @@ function LandingPage({
 
   return (
     <div className="site-shell">
-      <header className="site-header">
-        <button className="brand-lockup brand-button" onClick={() => scrollTo('top')}>
-          <BrandMark />
-          <span>TokenPlan</span>
-        </button>
-        <nav className="site-nav landing-nav" aria-label="首页导航">
-          <button onClick={() => scrollTo('connect')}>接入方式</button>
-          <button onClick={() => scrollTo('advantages')}>产品特点</button>
-          <button onClick={() => scrollTo('how-it-works')}>如何使用</button>
-        </nav>
-        <button
-          className="header-action header-button"
-          onClick={() => navigate(user ? 'overview' : 'auth')}
-        >
-          {user ? '进入控制台' : '登录 / 注册'}
-        </button>
-      </header>
+      <PublicHeader
+        authenticated={Boolean(user)}
+        onHome={() => scrollTo('top')}
+        onGuides={() => navigate('guides')}
+        onFeatures={() => navigate('features')}
+        onWorkflow={() => scrollTo('how-it-works')}
+        onConsole={() => navigate(user ? 'overview' : 'auth')}
+      />
 
       <main id="top">
         <section className="hero-band" aria-labelledby="hero-title">
@@ -399,11 +426,11 @@ function LandingPage({
                 {user ? '进入控制台' : '免费注册'}
                 <ArrowRight size={18} aria-hidden="true" />
               </button>
-              <button className="hero-secondary" onClick={() => scrollTo('connect')}>
-                查看接入方式
+              <button className="hero-secondary" onClick={() => navigate('guides')}>
+                查看接入教程
               </button>
             </div>
-            <div className="hero-facts" aria-label="TokenPlan 特点">
+            <div className="hero-facts" aria-label="OmniRouters-TokenPlan 特点">
               <span><Check size={14} />无需订阅</span>
               <span><Check size={14} />余额永久有效</span>
               <span><Check size={14} />多协议兼容</span>
@@ -495,7 +522,7 @@ function LandingPage({
           <ol className="landing-steps">
             <li><span>01</span><strong>注册账户</strong><p>创建或登录 OmniRouters 账户。</p></li>
             <li><span>02</span><strong>充值美元</strong><p>输入任意整数金额并完成支付。</p></li>
-            <li><span>03</span><strong>选择渠道</strong><p>创建经济版或官方版 Key。</p></li>
+            <li><span>03</span><strong>选择路由</strong><p>创建经济版、官方版或智能路由 Key。</p></li>
             <li><span>04</span><strong>配置客户端</strong><p>填入 Base URL 和 API Key。</p></li>
           </ol>
           <button className="steps-action" onClick={() => navigate(user ? 'overview' : 'auth')}>
@@ -505,7 +532,7 @@ function LandingPage({
       </main>
 
       <footer className="site-footer">
-        <span>TokenPlan</span>
+        <span>OmniRouters-TokenPlan</span>
         <span className={`footer-status ${!statusLoading && !status ? 'is-offline' : ''}`}>
           <i /> {statusLoading ? '正在连接' : status ? 'OmniRouters 已连接' : '服务暂不可用'}
         </span>
@@ -532,27 +559,55 @@ function AuthPage({
 }) {
   return (
     <div className="auth-page">
-      <header className="auth-header">
-        <button className="brand-lockup brand-button" onClick={() => navigate('home')}>
-          <BrandMark />
-          <span>TokenPlan</span>
-        </button>
-        <button className="auth-back" onClick={() => navigate('home')}>返回首页</button>
-      </header>
+      <PublicHeader
+        authenticated={false}
+        onHome={() => navigate('home')}
+        onGuides={() => navigate('guides')}
+        onFeatures={() => navigate('features')}
+        onWorkflow={() => {
+          navigate('home')
+          window.setTimeout(() => document.getElementById('how-it-works')?.scrollIntoView(), 80)
+        }}
+        onConsole={() => document.querySelector('.auth-workspace')?.scrollIntoView({ behavior: 'smooth' })}
+      />
       <main className="auth-main">
-        <div className="auth-intro">
-          <span className="eyebrow">ACCOUNT ACCESS</span>
-          <h1>进入 TokenPlan</h1>
-          <p>登录后充值余额、创建 API Key，并查看实时模型价格。</p>
-        </div>
-        {notice && <NoticeBanner notice={notice} />}
-        {statusLoading ? (
-          <div className="auth-state"><RefreshCw className="spin" size={20} />正在连接 OmniRouters</div>
-        ) : !status ? (
-          <ConnectionPanel />
-        ) : (
-          <AuthPanel status={status} onAuthenticated={onAuthenticated} onNotice={onNotice} />
-        )}
+        <section className="auth-story" aria-labelledby="auth-story-title">
+          <div>
+            <span className="eyebrow">ONE ACCOUNT · EVERY MODEL</span>
+            <h1 id="auth-story-title">连接模型，<br /><span>从一个账户开始。</span></h1>
+            <p>统一管理 API Key、调用路线与使用记录，让每个项目都能用更合适的方式访问模型。</p>
+          </div>
+          <div className="auth-signal" aria-label="OmniRouters-TokenPlan 接入能力">
+            <div className="auth-signal-head"><span>ACCESS LAYER</span><i>LIVE</i></div>
+            <div className="auth-signal-route">
+              <span><BrandLogo /><strong>OmniRouters-TokenPlan Key</strong></span>
+              <i />
+              <span><code>01</code><strong>OpenAI</strong></span>
+              <span><code>02</code><strong>Claude</strong></span>
+              <span><code>03</code><strong>Gemini</strong></span>
+            </div>
+            <div className="auth-signal-meta">
+              <span><Check size={13} />多协议兼容</span>
+              <span><Check size={13} />路由可配置</span>
+              <span><Check size={13} />用量可追踪</span>
+            </div>
+          </div>
+        </section>
+        <section className="auth-workspace" aria-label="账户登录与注册">
+          <div className="auth-intro">
+            <span className="eyebrow">ACCOUNT ACCESS</span>
+            <h2>进入 OmniRouters-TokenPlan</h2>
+            <p>登录现有账户，或创建一个新账户。</p>
+          </div>
+          {notice && <NoticeBanner notice={notice} />}
+          {statusLoading ? (
+            <div className="auth-state"><RefreshCw className="spin" size={20} />正在连接 OmniRouters</div>
+          ) : !status ? (
+            <ConnectionPanel />
+          ) : (
+            <AuthPanel status={status} onAuthenticated={onAuthenticated} onNotice={onNotice} />
+          )}
+        </section>
       </main>
       <span className="auth-footnote">Powered by OmniRouters</span>
     </div>
@@ -608,7 +663,7 @@ function ConsoleShell({
   const titles: Record<string, { kicker: string; title: string; description: string }> = {
     overview: { kicker: 'OVERVIEW', title: '概览', description: '账户、余额和 API Key 状态。' },
     topup: { kicker: 'BALANCE', title: '充值', description: '输入整数美元金额并查看充值记录。' },
-    keys: { kicker: 'ACCESS', title: 'API Keys', description: '创建和管理经济版、官方版调用凭证。' },
+    keys: { kicker: 'ACCESS', title: 'API Keys', description: '创建和管理经济版、官方版与智能路由调用凭证。' },
     usage: { kicker: 'ACTIVITY', title: '使用日志', description: '查看两个渠道的调用、Token 消耗和费用。' },
     pricing: { kicker: 'PRICING', title: '模型价格', description: '查看经济版与官方版当前的实时模型价格。' },
   }
@@ -616,11 +671,20 @@ function ConsoleShell({
 
   return (
     <div className="console-shell">
-      <aside className="console-sidebar">
-        <button className="console-brand" onClick={() => navigate('home')}>
-          <BrandMark />
-          <span><strong>TokenPlan</strong><small>CONSOLE</small></span>
+      <header className="console-product-header product-header">
+        <button className="brand-lockup brand-button" onClick={() => navigate('home')}>
+          <BrandLogo />
+          <span className="public-brand-copy"><strong>OmniRouters-TokenPlan</strong></span>
         </button>
+        <div className="console-product-location" aria-label="当前位置">
+          <span>控制台</span><i>/</i><strong>{title.title}</strong>
+        </div>
+        <div className="console-product-user">
+          <span><strong>{user.display_name || user.username}</strong><small>{formatUsd(balance)} 可用</small></span>
+          <button onClick={() => void onLogout()} aria-label="退出登录" title="退出登录"><LogOut size={16} /></button>
+        </div>
+      </header>
+      <aside className="console-sidebar">
         <nav className="console-nav" aria-label="控制台导航">
           <ConsoleNavButton route="overview" current={currentRoute} icon={<LayoutDashboard size={17} />} label="概览" navigate={navigate} />
           <ConsoleNavButton route="topup" current={currentRoute} icon={<WalletCards size={17} />} label="充值" navigate={navigate} />
@@ -628,10 +692,9 @@ function ConsoleShell({
           <ConsoleNavButton route="usage" current={currentRoute} icon={<Activity size={17} />} label="使用日志" navigate={navigate} />
           <ConsoleNavButton route="pricing" current={currentRoute} icon={<BadgeDollarSign size={17} />} label="模型价格" navigate={navigate} />
         </nav>
-        <div className="console-account">
-          <div className="console-avatar"><CircleUserRound size={19} /></div>
-          <div><strong>{user.display_name || user.username}</strong><span>{formatUsd(balance)} 可用</span></div>
-          <button onClick={() => void onLogout()} aria-label="退出登录" title="退出登录"><LogOut size={17} /></button>
+        <div className="console-sidebar-footer">
+          <button onClick={() => navigate('guides')}><Terminal size={16} /><span>接入教程</span></button>
+          <button onClick={() => navigate('home')}><ArrowRight size={16} /><span>返回站点</span></button>
         </div>
       </aside>
 
@@ -731,7 +794,7 @@ function OverviewPage({
       </section>
 
       <section className="overview-action-card">
-        <div><span className="eyebrow">NEXT ACTION</span><h2>{keys.length ? '继续使用你的 API Key' : balance > 0 ? '创建你的第一个 API Key' : '先为账户充值余额'}</h2><p>{keys.length ? `当前共有 ${keys.length} 个 Key，可以随时查看和复制。` : balance > 0 ? '创建时可选择经济版或官方版渠道。' : '充值多少到账多少，仅支持整数美元。'}</p></div>
+        <div><span className="eyebrow">NEXT ACTION</span><h2>{keys.length ? '继续使用你的 API Key' : balance > 0 ? '创建你的第一个 API Key' : '先为账户充值余额'}</h2><p>{keys.length ? `当前共有 ${keys.length} 个 Key，可以随时查看和复制。` : balance > 0 ? '创建时可选择经济版、官方版或智能路由。' : '充值多少到账多少，仅支持整数美元。'}</p></div>
         <button className="primary-button" onClick={() => navigate(keys.length || balance > 0 ? 'keys' : 'topup')}>
           {keys.length || balance > 0 ? <KeyRound size={17} /> : <WalletCards size={17} />}
           {keys.length ? '管理 Keys' : balance > 0 ? '创建 Key' : '前往充值'}
@@ -779,7 +842,7 @@ function FullPageLoading({ label }: { label: string }) {
 }
 
 function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true"><i /></span>
+  return <BrandLogo />
 }
 
 function readRoute(): AppRoute {

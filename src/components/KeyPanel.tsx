@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
+  ArrowRightLeft,
   Check,
   Copy,
   Eye,
@@ -8,6 +9,7 @@ import {
   KeyRound,
   LoaderCircle,
   Plus,
+  Route,
   Search,
   Server,
   ShieldCheck,
@@ -24,8 +26,15 @@ import {
 } from '../api'
 import { CLAUDE_API_BASE_URL, GEMINI_API_BASE_URL, OPENAI_API_BASE_URL } from '../api/client'
 import { formatUsd, quotaToUsd } from '../lib/format'
-import { CHANNELS, getChannel, isChannelGroup } from '../lib/channels'
-import type { ChannelGroup } from '../lib/channels'
+import {
+  CHANNELS,
+  CHANNEL_GROUPS,
+  SMART_ROUTE,
+  getChannel,
+  getTokenPlanKeyRoute,
+  isTokenPlanApiKey,
+} from '../lib/channels'
+import type { ChannelGroup, TokenPlanKeyGroup } from '../lib/channels'
 import type { ApiKey, ApiKeyCreateInput } from '../types'
 
 interface KeyPanelProps {
@@ -61,7 +70,7 @@ export function KeyPanel({
   const [revealed, setRevealed] = useState<Record<number, string>>({})
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [copiedBaseUrl, setCopiedBaseUrl] = useState<string | null>(null)
-  const channelKeys = keys.filter((key) => isChannelGroup(key.group))
+  const channelKeys = keys.filter(isTokenPlanApiKey)
 
   useEffect(() => {
     if (!createOpen && !deleteTarget) return
@@ -91,7 +100,7 @@ export function KeyPanel({
       setCreateOpen(false)
       try {
         const page = await getApiKeys()
-        const nextKeys = (page.items || []).filter((key) => isChannelGroup(key.group))
+        const nextKeys = (page.items || []).filter(isTokenPlanApiKey)
         onKeysChange(nextKeys)
         const created = nextKeys.find((key) => !previousIds.has(key.id))
         if (created) {
@@ -233,7 +242,7 @@ export function KeyPanel({
         <div className="key-section-heading">
           <div>
             <h2 id="key-title">API Keys</h2>
-            <p>{ready ? `当前共有 ${channelKeys.length} 个 TokenPlan 令牌。` : '为经济版或官方版创建独立调用凭证。'}</p>
+            <p>{ready ? `当前共有 ${channelKeys.length} 个调用令牌。` : '选择经济版、官方版或智能路由创建调用凭证。'}</p>
           </div>
           <button
             type="button"
@@ -269,7 +278,7 @@ export function KeyPanel({
             {channelKeys.map((key) => {
               const fullKey = revealed[key.id]
               const displayKey = withKeyPrefix(fullKey || key.key)
-              const channel = getChannel(key.group)
+              const channel = getTokenPlanKeyRoute(key.group)
               return (
                 <article className="key-row" key={key.id}>
                   <div className="key-meta">
@@ -366,7 +375,7 @@ function CreateKeyDialog({
   onClose: () => void
   onCreate: (input: ApiKeyCreateInput) => Promise<void>
 }) {
-  const [group, setGroup] = useState<ChannelGroup>('TokenPlan')
+  const [group, setGroup] = useState<TokenPlanKeyGroup>('TokenPlan')
   const [name, setName] = useState('经济版 Key')
   const [expiry, setExpiry] = useState<ExpiryPreset>('permanent')
   const [customExpiry, setCustomExpiry] = useState('')
@@ -376,6 +385,8 @@ function CreateKeyDialog({
   const [selectedModels, setSelectedModels] = useState<string[]>([])
   const [modelSearch, setModelSearch] = useState('')
   const [allowIps, setAllowIps] = useState('')
+  const [crossGroupRetry, setCrossGroupRetry] = useState(true)
+  const [autoGroups, setAutoGroups] = useState<ChannelGroup[]>(() => [...CHANNEL_GROUPS])
   const [formError, setFormError] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [modelsLoading, setModelsLoading] = useState(true)
@@ -446,6 +457,8 @@ function CreateKeyDialog({
         model_limits_enabled: limitModels,
         model_limits: limitModels ? selectedModels.join(',') : '',
         allow_ips: allowIps.trim(),
+        auto_groups: group === 'auto' ? autoGroups : undefined,
+        cross_group_retry: group === 'auto' ? crossGroupRetry : false,
       })
     } catch (error) {
       setFormError(getErrorMessage(error))
@@ -460,10 +473,14 @@ function CreateKeyDialog({
     )
   }
 
-  const selectGroup = (nextGroup: ChannelGroup) => {
-    const currentDefault = `${getChannel(group).name} Key`
-    if (name === currentDefault) setName(`${getChannel(nextGroup).name} Key`)
+  const selectGroup = (nextGroup: TokenPlanKeyGroup) => {
+    const currentDefault = `${getTokenPlanKeyRoute(group).name} Key`
+    if (name === currentDefault) setName(`${getTokenPlanKeyRoute(nextGroup).name} Key`)
     setGroup(nextGroup)
+  }
+
+  const swapAutoGroups = () => {
+    setAutoGroups((current) => [...current].reverse())
   }
 
   return (
@@ -489,14 +506,48 @@ function CreateKeyDialog({
             </div>
             <fieldset className="channel-selector">
               <legend className="sr-only">调用渠道</legend>
-              {CHANNELS.map((channel) => (
+              {[...CHANNELS, SMART_ROUTE].map((channel) => (
                 <label className={`channel-option is-${channel.id} ${group === channel.group ? 'is-active' : ''}`} key={channel.group}>
                   <input type="radio" name="channel" value={channel.group} checked={group === channel.group} onChange={() => selectGroup(channel.group)} />
-                  <span className="channel-option-head"><strong>{channel.name}</strong><small>{channel.fallbackRatio.toFixed(2)}×</small></span>
+                  <span className="channel-option-head"><strong>{channel.name}</strong><small>{'fallbackRatio' in channel ? `${channel.fallbackRatio.toFixed(2)}×` : 'AUTO'}</small></span>
                   <span>{channel.summary}</span>
                 </label>
               ))}
             </fieldset>
+            {group === 'auto' && (
+              <div className="smart-route-config">
+                <div className="smart-route-heading">
+                  <span className="setting-icon"><Route size={18} /></span>
+                  <span className="smart-route-copy"><strong>智能路由顺序</strong><small>优先使用 {getChannel(autoGroups[0]).name}，不可用时尝试 {getChannel(autoGroups[1]).name}</small></span>
+                  <button
+                    type="button"
+                    className="icon-button smart-route-swap"
+                    onClick={swapAutoGroups}
+                    aria-label="交换智能路由优先级"
+                    title="交换优先级"
+                  >
+                    <ArrowRightLeft size={17} />
+                  </button>
+                </div>
+                <div className="smart-route-path" aria-label="智能路由分组顺序">
+                  {autoGroups.map((channelGroup, index) => {
+                    const channel = getChannel(channelGroup)
+                    return (
+                    <span key={channel.group}><i>{index + 1}</i><strong>{channel.name}</strong><small>{channel.group}</small></span>
+                    )
+                  })}
+                </div>
+                <div className="setting-row smart-retry-row">
+                  <span className="setting-icon"><ShieldCheck size={18} /></span>
+                  <span><strong>跨分组重试</strong><small>当前分组路由失败时，自动尝试下一个分组</small></span>
+                  <label className="switch-control">
+                    <input type="checkbox" checked={crossGroupRetry} onChange={(event) => setCrossGroupRetry(event.currentTarget.checked)} />
+                    <span aria-hidden="true" />
+                    <span className="sr-only">跨分组重试</span>
+                  </label>
+                </div>
+              </div>
+            )}
             <label className="key-field">
               <span>名称</span>
               <input
@@ -555,7 +606,7 @@ function CreateKeyDialog({
           <section className="key-form-section">
             <div className="setting-row">
               <span className="setting-icon"><ShieldCheck size={18} /></span>
-              <span><strong>限制可用模型</strong><small>默认允许{getChannel(group).name}内的全部模型</small></span>
+              <span><strong>限制可用模型</strong><small>默认允许{getTokenPlanKeyRoute(group).name}内的全部模型</small></span>
               <label className="switch-control">
                 <input type="checkbox" checked={limitModels} onChange={(event) => setLimitModels(event.currentTarget.checked)} />
                 <span aria-hidden="true" />

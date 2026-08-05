@@ -1,4 +1,4 @@
-# TokenPlan 技术设计文档
+# OmniRouters-TokenPlan 技术设计文档
 
 > 版本：V0.5
 >
@@ -7,7 +7,7 @@
 
 ## 1. 技术目标
 
-TokenPlan 构建为可部署到 GitHub Pages 的纯静态 SPA。
+OmniRouters-TokenPlan 构建为可部署到 GitHub Pages 的纯静态 SPA。
 
 技术目标：
 
@@ -130,6 +130,8 @@ TokenPlan/
 页面状态分为：
 
 - 公开首页。
+- 公开产品特点页。
+- 公开接入教程。
 - 独立注册 / 登录页。
 - 控制台概览。
 - 控制台充值。
@@ -137,9 +139,13 @@ TokenPlan/
 - 控制台使用日志。
 - 控制台模型价格。
 
-路由使用 `#/`、`#/auth`、`#/console/overview`、`#/console/topup`、`#/console/keys`、`#/console/usage` 和 `#/console/pricing`。未登录访问控制台路由时跳转到认证页；已登录访问认证页时进入概览。
+路由使用 `#/`、`#/guides`、`#/features`、`#/auth`、`#/console/overview`、`#/console/topup`、`#/console/keys`、`#/console/usage` 和 `#/console/pricing`。`#/guides` 为公开接入教程，`#/features` 为公开产品特点页；未登录访问控制台路由时跳转到认证页；已登录访问认证页时进入概览。
 
-控制台使用固定左侧导航和右侧内容区。概览根据余额和 Key 状态突出下一步并展示最近使用日志；充值页展示当前余额、充值操作和订单记录；API Keys 展示经济版、官方版令牌、OpenAI、Claude 与 Gemini 三种兼容 Base URL，以及常用端点列表；使用日志合并两个渠道的消费与错误记录，并提供时间、渠道、Key、模型筛选及动态统计；模型价格支持渠道切换和供应商分类。
+首页、产品特点、接入教程和认证页统一使用 `PublicHeader` 公共页头。页头保持相同的品牌位置、导航顺序、激活状态和账户入口。控制台使用同高度、同品牌标识的产品顶栏，展示当前位置、账户余额和退出入口；侧栏专注功能导航，并提供接入教程与返回站点入口。
+
+控制台使用固定左侧导航和右侧内容区。概览根据余额和 Key 状态突出下一步并展示最近使用日志；充值页展示当前余额、充值操作和订单记录；API Keys 展示经济版、官方版、智能路由令牌、OpenAI、Claude 与 Gemini 三种兼容 Base URL，以及常用端点列表；使用日志合并两个渠道的消费与错误记录，并提供时间、渠道、Key、模型筛选及动态统计；模型价格支持渠道切换和供应商分类。
+
+接入教程使用左侧工具目录与右侧步骤正文布局，支持 Codex CLI、Claude Code、Codex 桌面端、Gemini CLI 和 OpenClaw。教程中的复制操作仅复制公开 Base URL、环境变量名或示例文本，用户 API Key 仍必须在控制台主动创建和复制。
 
 ### 5.2 初始加载
 
@@ -243,6 +249,8 @@ export async function api<T>(
 | 认证 | POST | `/api/user/register` | 注册成功后不会自动登录 |
 | 认证 | POST | `/api/user/login` | 返回用户 ID；可能要求 2FA |
 | 认证 | POST | `/api/user/login/2fa` | 完成两步登录 |
+| 认证 | POST | `/api/user/passkey/login/begin` | 获取 WebAuthn challenge |
+| 认证 | POST | `/api/user/passkey/login/finish` | 提交 assertion 并建立会话 |
 | 认证 | GET | `/api/user/logout` | 清除 Session |
 | 用户 | GET | `/api/user/self` | 用户、分组、内部 quota 和统计 |
 | 充值 | GET | `/api/user/topup/info` | 渠道、最小值、快捷金额和折扣 |
@@ -368,6 +376,7 @@ TokenPlan 不通过关闭安全校验解决跨域问题。
 - 密码不写入 URL、日志、localStorage 或错误上报。
 - 注册成功后继续执行登录，因为注册接口只创建账号，不建立 Session。
 - 登录成功后保存 `data.id`，再请求当前用户。
+- 当 `/api/status` 返回 `passkey_login: true` 且浏览器支持 WebAuthn 时，登录页显示 Passkey 入口；Passkey 的 RP ID 和允许 Origin 必须由 OmniRouters 配置覆盖 TokenPlan 正式域名。
 - 登录失败显示通用错误，不泄露账号存在性之外的敏感信息。
 
 ### 8.3 充值
@@ -393,8 +402,8 @@ OmniRouters 当前已配置为支付 `$X`、余额增加 `$X`。上线验收仍�
 
 ### 8.4 API Key
 
-- 创建请求根据用户选择提交 `group: "TokenPlan"`（经济版）或 `group: "TokenPlan-Official"`（官方版）。
-- 初始加载与创建后的列表只保留这两个业务分组，不展示用户其他分组的 Key。
+- 创建请求根据用户选择提交 `group: "TokenPlan"`（经济版）、`group: "TokenPlan-Official"`（官方版）或 `group: "auto"`（智能路由）。智能路由允许用户调整 `auto_groups` 中两个 TokenPlan 分组的优先顺序，并设置 `cross_group_retry`。
+- 初始加载与创建后的列表只保留 `TokenPlan`、`TokenPlan-Official` 分组 Key，以及 `auto_groups` 明确且仅包含这两个分组的智能路由 Key，不展示用户其他分组或其他 Auto 配置的 Key。
 - 模型选择列表按所选分组请求 `/api/user/models?group=<group>`。
 - 默认创建永久有效且 `unlimited_quota=true` 的 Key，消费上限由账户余额控制。
 - 列表默认只展示掩码，需要时通过现有完整 Key 接口读取。

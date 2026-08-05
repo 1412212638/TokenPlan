@@ -1,11 +1,18 @@
-import { useCallback, useState } from 'preact/hooks'
+import { useCallback, useEffect, useState } from 'preact/hooks'
 import { ArrowRight, KeyRound, LoaderCircle, Mail } from 'lucide-preact'
 import {
+  beginPasskeyLogin,
+  finishPasskeyLogin,
   loginUser,
   registerUser,
   sendEmailCode,
   verifyTwoFactor,
 } from '../api'
+import {
+  buildAssertionResult,
+  isPasskeySupported,
+  prepareCredentialRequestOptions,
+} from '../lib/passkey'
 import type { AuthMode, SystemStatus, User } from '../types'
 import { TurnstileWidget } from './TurnstileWidget'
 
@@ -20,7 +27,7 @@ export function AuthPanel({
   onAuthenticated,
   onNotice,
 }: AuthPanelProps) {
-  const [mode, setMode] = useState<AuthMode>('register')
+  const [mode, setMode] = useState<AuthMode>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [email, setEmail] = useState('')
@@ -28,12 +35,22 @@ export function AuthPanel({
   const [twoFactorCode, setTwoFactorCode] = useState('')
   const [turnstileToken, setTurnstileToken] = useState('')
   const [busy, setBusy] = useState(false)
+  const [passkeyBusy, setPasskeyBusy] = useState(false)
+  const [passkeySupported, setPasskeySupported] = useState(false)
   const [sendingCode, setSendingCode] = useState(false)
 
   const requiresEmail = status?.email_verification === true
   const requiresTurnstile = status?.turnstile_check === true
   const registerDisabled = status?.register_enabled === false
   const turnstileSiteKey = status?.turnstile_site_key || ''
+  const passkeyEnabled = status?.passkey_login === true
+
+  useEffect(() => {
+    if (!passkeyEnabled) return
+    isPasskeySupported()
+      .then(setPasskeySupported)
+      .catch(() => setPasskeySupported(false))
+  }, [passkeyEnabled])
 
   const handleTurnstile = useCallback((token: string) => {
     setTurnstileToken(token)
@@ -109,11 +126,40 @@ export function AuthPanel({
     }
   }
 
+  const handlePasskeyLogin = async () => {
+    if (!passkeySupported) {
+      onNotice('当前设备或浏览器不支持 Passkey。', 'error')
+      return
+    }
+
+    setPasskeyBusy(true)
+    try {
+      const begin = await beginPasskeyLogin()
+      const options = prepareCredentialRequestOptions(begin)
+      const credential = (await navigator.credentials.get({
+        publicKey: options,
+      })) as PublicKeyCredential | null
+      const assertion = buildAssertionResult(credential)
+      if (!assertion) throw new Error('Passkey 登录已取消。')
+      const user = await finishPasskeyLogin(assertion)
+      await onAuthenticated(user)
+      onNotice('Passkey 登录成功。', 'success')
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        onNotice('Passkey 登录已取消或超时。', 'error')
+      } else {
+        onNotice(getErrorMessage(error), 'error')
+      }
+    } finally {
+      setPasskeyBusy(false)
+    }
+  }
+
   return (
     <section className="task-panel auth-panel" aria-labelledby="auth-title">
       <div className="panel-kicker">
-        <span>STEP 01</span>
-        <span>ACCOUNT ACCESS</span>
+        <span>{mode === 'register' ? 'NEW ACCOUNT' : mode === 'two-factor' ? 'SECURE ACCESS' : 'WELCOME BACK'}</span>
+        <span>TOKENPLAN</span>
       </div>
 
       <div className="panel-heading">
@@ -137,18 +183,18 @@ export function AuthPanel({
           <div className="segmented" aria-label="账户操作">
             <button
               type="button"
+              className={mode === 'login' ? 'is-selected' : ''}
+              onClick={() => setMode('login')}
+            >
+              登录
+            </button>
+            <button
+              type="button"
               className={mode === 'register' ? 'is-selected' : ''}
               onClick={() => setMode('register')}
               disabled={registerDisabled}
             >
               注册
-            </button>
-            <button
-              type="button"
-              className={mode === 'login' ? 'is-selected' : ''}
-              onClick={() => setMode('login')}
-            >
-              登录
             </button>
           </div>
         )}
@@ -277,6 +323,27 @@ export function AuthPanel({
           </button>
         </div>
       </form>
+
+      {mode === 'login' && passkeyEnabled && (
+        <div className="auth-passkey">
+          <button
+            type="button"
+            className="secondary-button auth-passkey-button"
+            onClick={() => void handlePasskeyLogin()}
+            disabled={passkeyBusy || !passkeySupported}
+          >
+            {passkeyBusy ? (
+              <LoaderCircle className="spin" size={18} aria-hidden="true" />
+            ) : (
+              <KeyRound size={18} aria-hidden="true" />
+            )}
+            {passkeyBusy ? '验证中' : '使用 Passkey 登录'}
+          </button>
+          {!passkeySupported && (
+            <p>当前设备未检测到可用的 Passkey。</p>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -284,4 +351,3 @@ export function AuthPanel({
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
-

@@ -1,15 +1,15 @@
-# TokenPlan 需求说明
+# OmniRouters-TokenPlan 需求说明
 
 > 文档版本：V0.6
 >
 > 当前阶段：冻结轻量化前端需求。
 >
-> 核心决策：TokenPlan 是独立部署的纯前端 SPA，通过 OmniRouters 公开 API 完成全部用户操作。
+> 核心决策：OmniRouters-TokenPlan 是独立部署的纯前端 SPA，通过 OmniRouters 公开 API 完成全部用户操作。
 > 技术文档：[TECHNICAL.md](./TECHNICAL.md)
 
 ## 1. 项目定位
 
-TokenPlan 是 OmniRouters 的独立品牌前端，以极简流程让用户完成注册、登录、充值和创建 API Key。
+OmniRouters-TokenPlan 是 OmniRouters 的独立品牌前端，以极简流程让用户完成注册、登录、充值和创建 API Key。
 
 TokenPlan 不是 OmniRouters 的代码分支，不修改 OmniRouters，不建设自己的后端、数据库、支付、账号或计费系统。所有业务数据和操作结果均来自 OmniRouters。
 
@@ -31,12 +31,12 @@ TokenPlan 不是 OmniRouters 的代码分支，不修改 OmniRouters，不建设
 - 模型价格优势来自模型或用户分组倍率。
 - 提供经济版和官方版两个调用渠道；目标倍率分别为 `0.15` 和 `0.8`，最终以 API 返回为准。
 - V1 暂不处理退款。
-- 首期采用公开首页、独立认证页和轻量控制台，不建设独立文档站或复杂用量分析页面。
+- 首期采用公开首页、独立产品特点页、轻量接入教程、独立认证页和轻量控制台，不建设复杂用量分析页面。
 - V1 主流程固定为：注册 → 登录 → 充值 → 创建 Key → 复制使用。
 - 充值只接受整数美元。
 - 首发支持易支付和 Stripe。
 - OmniRouters 已配置为支付 `$X`、账户余额增加 `$X`。
-- 创建 Key 时允许用户选择经济版或官方版，不展示平台中的其他分组。
+- 创建 Key 时允许用户选择经济版、官方版或智能路由，不展示平台中的其他分组。
 
 ## 3. 产品表达
 
@@ -44,7 +44,7 @@ TokenPlan 不是 OmniRouters 的代码分支，不修改 OmniRouters，不建设
 
 > 主流模型，一个 Key 接入
 >
-> 注册、充值并选择经济版或官方版创建 Key，即可接入 OpenAI、Claude、Gemini 和更多模型。
+> 注册、充值并选择经济版、官方版或智能路由创建 Key，即可接入 OpenAI、Claude、Gemini 和更多模型。
 
 首屏紧随核心标题说明：
 
@@ -98,7 +98,7 @@ flowchart LR
 
 页面依次包含：
 
-1. 顶部品牌、页面锚点和开始入口。
+1. 顶部品牌、接入教程、页面锚点和开始入口。
 2. 明确说明产品用途的首屏标题、充值规则和主按钮。
 3. OpenAI、Claude/Anthropic 与 Gemini 兼容 Base URL 及 API Key 配置示例。
 4. 按量付费、余额永久有效、TokenPlan 分组三项真实优势。
@@ -108,12 +108,26 @@ flowchart LR
 主要按钮：
 
 - 免费注册 / 继续当前步骤。
-- 查看接入方式。
+- 查看接入教程。
 - 现在开始。
 
 登录和注册位于独立认证页面，登录成功后进入控制台概览。
 
-### 5.2 登录后控制台
+### 5.2 接入教程
+
+接入教程为公开页面，使用 Hash 路由 `#/guides`，不要求登录。页面采用工具目录与步骤正文布局，首期包含：
+
+- OpenAI Codex CLI。
+- Claude Code。
+- Codex 桌面端。
+- Gemini CLI。
+- OpenClaw。
+
+产品特点为公开页面，使用 Hash 路由 `#/features`，集中说明统一模型接入、多协议兼容、三种调用路线、API Key 管理、使用日志和动态模型价格。首页仅保留简短产品介绍，通过顶部导航进入完整特点页。
+
+每篇教程展示对应的兼容 Base URL、安装或进入设置的步骤、配置片段、复制按钮和验证方式。Codex CLI 与 Claude Code 的配置已按当前工具文档核对；其余工具会明确标记为兼容方式，避免将版本相关字段写成固定结论。
+
+### 5.3 登录后控制台
 
 控制台采用左侧导航和右侧内容布局，拆分为五个页面：
 
@@ -121,7 +135,7 @@ flowchart LR
 | --- | --- |
 | 概览 | 余额、累计消费、请求次数、可用渠道、下一步操作和使用日志 |
 | 充值 | 当前余额、整数美元金额、支付渠道、到账检查和充值记录 |
-| API Keys | 创建、查看、复制和删除经济版、官方版 Key；不展示其他分组 Key |
+| API Keys | 创建、查看、复制和删除经济版、官方版、智能路由 Key；不展示其他分组 Key |
 | 使用日志 | 时间、渠道、Key、模型筛选，用量趋势、成功率、错误趋势、模型汇总、请求明细与 CSV 导出 |
 | 模型价格 | 登录后同步经济版、官方版实时模型价格 |
 
@@ -145,7 +159,7 @@ flowchart LR
 
 控制台页头只显示当前页面标题和说明，不重复显示余额或放置全局刷新按钮。已有 Key 的用户可以查看 Key 列表，但列表不能压过常驻的创建令牌入口。
 
-### 5.3 充值
+### 5.4 充值
 
 充值界面只包含：
 
@@ -158,15 +172,16 @@ flowchart LR
 
 充值页不展示套餐、赠送额度、`$10 = $10` 或余额有效期等额外营销说明。最终订单和到账状态必须重新从 OmniRouters 获取。
 
-### 5.4 API Key
+### 5.5 API Key
 
 V1 支持：
 
 - 创建 Key。
 - 复制新创建的 Key。
 - 查看已创建的 Key。
-- 创建时选择经济版或官方版。
+- 创建时选择经济版、官方版或智能路由。
 - 经济版内部组名为 `TokenPlan`；官方版内部组名为 `TokenPlan-Official`。
+- 智能路由内部组名为 `auto`，用户可选择 `TokenPlan`、`TokenPlan-Official` 的优先顺序，并可开启跨分组重试。
 - 列表只显示这两个业务分组的 Key。
 - 支持名称、过期时间、独立配额、模型限制、IP 白名单和删除。
 - 展示 OpenAI 兼容 Base URL `https://omnirouters.com/v1`、Claude/Anthropic 兼容 Base URL `https://omnirouters.com` 和 Gemini 兼容 Base URL `https://omnirouters.com/v1beta`；Claude 消息接口为 `/v1/messages`，Gemini 内容生成接口为 `/v1beta/models/{model}:generateContent`。
@@ -174,7 +189,7 @@ V1 支持：
 
 默认创建永久有效、无限额度限制的 Key，实际消费仍从用户账户余额扣除；用户可按需启用高级限制。
 
-### 5.5 模型价格
+### 5.6 模型价格
 
 模型价格由 API 动态读取，默认突出用户实际承担的价格：
 
@@ -200,6 +215,8 @@ V1 支持：
 5. TokenPlan 保存用户 ID，重新查询当前用户。
 6. 页面原地切换为登录状态。
 
+当 OmniRouters 的 Passkey 登录开关开启且当前浏览器支持 WebAuthn 时，登录页会额外显示 Passkey 登录入口。Passkey 认证仍由 OmniRouters 完成，TokenPlan 不保存生物识别或硬件凭证。
+
 ### 6.2 充值
 
 1. 用户输入合法的整数美元金额。
@@ -214,7 +231,7 @@ TokenPlan 不接触商户密钥，不自行确认支付成功。
 ### 6.3 创建与使用 Key
 
 1. 用户打开 API Key 标签。
-2. 用户选择经济版或官方版，TokenPlan 带入对应内部组名并调用 OmniRouters 创建接口。
+2. 用户选择经济版、官方版或智能路由，TokenPlan 带入对应内部组名和路由配置并调用 OmniRouters 创建接口。
 3. 新 Key 展示并提供复制按钮。
 4. 用户将 Key 配置到 Coding 客户端。
 5. 调用费用由 OmniRouters 按现有规则扣除。
@@ -231,6 +248,8 @@ TokenPlan 不接触商户密钥，不自行确认支付成功。
 | 注册 | `POST /api/user/register` |
 | 登录 | `POST /api/user/login` |
 | 两步登录 | `POST /api/user/login/2fa` |
+| Passkey 开始登录 | `POST /api/user/passkey/login/begin` |
+| Passkey 完成登录 | `POST /api/user/passkey/login/finish` |
 | 退出 | `GET /api/user/logout` |
 | 当前用户、余额与分组 | `GET /api/user/self` |
 | 充值配置 | `GET /api/user/topup/info` |
@@ -316,7 +335,7 @@ V1 必须完成：
 - 整数美元自由金额充值。
 - 易支付和 Stripe。
 - 创建、复制和查看 API Key。
-- 创建 Key 时可选择经济版或官方版。
+- 创建 Key 时可选择经济版、官方版或智能路由。
 - 少量动态模型价格或倍率说明。
 - 登录与错误状态。
 - 桌面端和 360px 移动端适配。

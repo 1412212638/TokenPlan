@@ -19,7 +19,7 @@ import type {
   User,
 } from '../types'
 import { CHANNEL_GROUPS } from '../lib/channels'
-import type { ChannelGroup } from '../lib/channels'
+import type { TokenPlanKeyGroup } from '../lib/channels'
 
 export async function getStatus(): Promise<SystemStatus> {
   const response = await request<ApiResponse<SystemStatus>>('/api/status')
@@ -77,6 +77,29 @@ export async function loginUser(input: {
   const data = requireSuccess(response)
   if (data.id) storeUserId(data.id)
   return data
+}
+
+export async function beginPasskeyLogin(): Promise<unknown> {
+  const response = await request<ApiResponse<unknown>>(
+    '/api/user/passkey/login/begin',
+    { method: 'POST' },
+  )
+  return requireSuccess(response)
+}
+
+export async function finishPasskeyLogin(
+  payload: Record<string, unknown>,
+): Promise<User> {
+  const response = await request<ApiResponse<User>>(
+    '/api/user/passkey/login/finish',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  )
+  const user = requireSuccess(response)
+  storeUserId(user.id)
+  return user
 }
 
 export async function verifyTwoFactor(code: string): Promise<User> {
@@ -200,10 +223,7 @@ export async function getApiKeys(): Promise<PageData<ApiKey>> {
 export async function createApiKey(input: ApiKeyCreateInput): Promise<void> {
   const response = await request<ApiResponse<never>>('/api/token/', {
     method: 'POST',
-    body: JSON.stringify({
-      ...input,
-      cross_group_retry: false,
-    }),
+    body: JSON.stringify(input),
   })
   requireSuccess(response)
 }
@@ -215,7 +235,7 @@ export async function deleteApiKey(id: number): Promise<void> {
   requireSuccess(response)
 }
 
-export async function getUserModels(group: ChannelGroup): Promise<string[]> {
+export async function getUserModels(group: TokenPlanKeyGroup): Promise<string[]> {
   const response = await request<ApiResponse<string[]>>('/api/user/models', {
     query: { group },
   })

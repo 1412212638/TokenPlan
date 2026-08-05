@@ -65,10 +65,14 @@ export async function request<T>(
     },
   })
 
-  let payload: unknown
+  let payload: unknown = null
+  const responseText = await response.text()
   try {
-    payload = await response.json()
+    payload = responseText ? JSON.parse(responseText) : null
   } catch {
+    if (!response.ok) {
+      throw new ApiError(`服务器拒绝了请求（${response.status}）。`, response.status)
+    }
     throw new ApiError('服务暂时没有返回有效数据。', response.status)
   }
 
@@ -76,6 +80,8 @@ export async function request<T>(
     const message = (payload as ApiResponse<unknown>)?.message
     throw new ApiError(message || `请求失败（${response.status}）`, response.status)
   }
+
+  if (payload === null) throw new ApiError('服务暂时没有返回有效数据。', response.status)
 
   return payload as T
 }

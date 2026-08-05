@@ -12,6 +12,9 @@ export interface SystemStatus {
   register_enabled?: boolean
   password_login_enabled?: boolean
   password_register_enabled?: boolean
+  passkey_login?: boolean
+  passkey_display_name?: string
+  passkey_rp_id?: string
   quota_per_unit?: number
   quota_display_type?: string
 }
@@ -99,10 +102,12 @@ export interface ApiKey {
   model_limits_enabled: boolean
   model_limits: string
   allow_ips?: string | null
+  auto_groups?: string[] | null
+  cross_group_retry?: boolean
 }
 
 export interface ApiKeyCreateInput {
-  group: 'TokenPlan' | 'TokenPlan-Official'
+  group: 'TokenPlan' | 'TokenPlan-Official' | 'auto'
   name: string
   expired_time: number
   remain_quota: number
@@ -110,6 +115,8 @@ export interface ApiKeyCreateInput {
   model_limits_enabled: boolean
   model_limits: string
   allow_ips: string
+  auto_groups?: Array<'TokenPlan' | 'TokenPlan-Official'>
+  cross_group_retry?: boolean
 }
 
 export interface PricingModel {
